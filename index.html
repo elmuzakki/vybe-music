@@ -317,62 +317,14 @@ const searchSongsApi=async q=>{
  const t=a.filter(it=>trusted(it,q));if(t.length>=3)a=t;
  return uniq(a.sort((x,y)=>score(y)-score(x)).map(song));
 };
-async function searchSongsDual(q){
+async function searchSongs(q){
  try{const r=await searchSongsApi(q);if(r.length||!(await SRV))return r}catch(e){if(!(await SRV))throw e}
  fbNote();return uniq((await SRVQ('/api/search?type=song&q='+enc(q))).items.filter(x=>x.kind=='song').map(sg));
 }
-/* ===== Cadangan API Publik (Audius - tanpa API key / kuota harian) ===== */
-const AUDIUS_HOSTS=['https://discoveryprovider.audius.co','https://discoveryprovider2.audius.co','https://audius-discovery-1.cultur3stake.com'];
-let audHost='';
-async function audFetch(path){
- const hosts=audHost?[audHost,...AUDIUS_HOSTS.filter(h=>h!==audHost)]:AUDIUS_HOSTS;
- for(const h of hosts){
-  try{
-   const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),4500);
-   const r=await fetch(h+'/v1'+path,{signal:ctl.signal});clearTimeout(tm);
-   if(!r.ok)continue;
-   const j=await r.json();if(j&&j.data){audHost=h;return j.data}
-  }catch{}
- }
- return[];
-}
-const audSong=t=>({
- id:'aud:'+t.id,
- t:t.title||'Untitled',
- a:(t.user&&(t.user.name||t.user.handle))||'Audius Artist',
- img:(t.artwork&&(t.artwork['480x480']||t.artwork['150x150']))||'',
- d:t.duration||0,
- src:'audius'
-});
-const audStreamUrl=id=>{
- const raw=String(id).replace(/^aud:/,'');
- return (audHost||AUDIUS_HOSTS[0])+'/v1/tracks/'+enc(raw)+'/stream';
-};
-const searchAudius=async q=>{const d=await audFetch('/tracks/search?query='+enc(q)+'&limit=25');return uniq((d||[]).filter(x=>x&&x.id&&!x.is_stream_gated).map(audSong))};
-const chartAudius=async()=>{const d=await audFetch('/tracks/trending?limit=30');return uniq((d||[]).filter(x=>x&&x.id&&!x.is_stream_gated).map(audSong))};
-let warnedAud=false;
-const audNote=()=>{if(!warnedAud){warnedAud=true;toast('API utama limit/gagal. Otomatis memakai jalur cadangan Audius.')}};
-
 const chartApi=async()=>uniq((await yt('videos',{part:'snippet,status,contentDetails',chart:'mostPopular',videoCategoryId:10,regionCode:'US',maxResults:40})).items.filter(good).map(song));
 async function chart(){
- try{const r=await chartApi();if(r.length)return r}catch(e){
-  if(await SRV){try{fbNote();const s=uniq((await SRVQ('/api/home')).top.map(sg));if(s.length)return s}catch{}}
-  const a=await chartAudius();if(a.length){audNote();return a}
-  throw e;
- }
- if(await SRV){try{fbNote();const s=uniq((await SRVQ('/api/home')).top.map(sg));if(s.length)return s}catch{}}
- const a=await chartAudius();if(a.length){audNote();return a}
- return[];
-}
-async function searchSongsDual(q){
- try{const r=await searchSongsApi(q);if(r.length)return r}catch(e){
-  if(await SRV){try{fbNote();const s=uniq((await SRVQ('/api/search?type=song&q='+enc(q))).items.filter(x=>x.kind=='song').map(sg));if(s.length)return s}catch{}}
-  const a=await searchAudius(q);if(a.length){audNote();return a}
-  throw e;
- }
- if(await SRV){try{fbNote();const s=uniq((await SRVQ('/api/search?type=song&q='+enc(q))).items.filter(x=>x.kind=='song').map(sg));if(s.length)return s}catch{}}
- const a=await searchAudius(q);if(a.length){audNote();return a}
- return[];
+ try{const r=await chartApi();if(r.length||!(await SRV))return r}catch(e){if(!(await SRV))throw e}
+ fbNote();return uniq((await SRVQ('/api/home')).top.map(sg));
 }
 
 /* ---------- Foto: setiap lagu selalu punya gambar ---------- */
@@ -480,23 +432,6 @@ function hybrid(){
   getDuration:()=>use.getDuration()||0
  };
 }
-let AP_AUD=null;
-function playAudiusTrack(id){
- if(!AP_AUD){
-  AP_AUD=new Audio();AP_AUD.preload='auto';
-  AP_AUD.addEventListener('playing',()=>{S.st=1;errs=0;upd()});
-  AP_AUD.addEventListener('pause',()=>{if(!AP_AUD.ended&&AP_AUD.getAttribute('src')){S.st=2;upd()}});
-  AP_AUD.addEventListener('waiting',()=>{S.st=3;upd()});
-  AP_AUD.addEventListener('ended',()=>{S.st=0;ended();upd()});
-  AP_AUD.addEventListener('error',()=>{errs++;toast('Lagu cadangan gagal diputar. Lanjut ke lagu berikutnya.');if(errs<8)setTimeout(()=>step(1),1000);upd()});
- }
- $('#ytbox').style.display='none';
- if(P&&P.pauseVideo)try{P.pauseVideo()}catch{}
- S.st=3;upd();
- AP_AUD.src=audStreamUrl(id);
- AP_AUD.play().catch(()=>{});
-}
-const isAudId=id=>typeof id==='string'&&id.startsWith('aud:');
 window.onYouTubeIframeAPIReady=()=>{
  const pv={playsinline:1,rel:0,modestbranding:1};if(location.protocol.startsWith('http'))pv.origin=location.origin;
  P=new YT.Player('yt',{width:'100%',height:'100%',playerVars:pv,events:{
@@ -510,7 +445,7 @@ window.onYouTubeIframeAPIReady=()=>{
    if(errs<8)setTimeout(()=>step(1),1200);upd()}}});
 };
 async function tryAlt(x){
- try{const r=await searchSongsDual((x.a+' '+x.t+' audio').trim());const y=r.find(z=>z.id!==x.id&&!BAD.has(z.id));
+ try{const r=await searchSongs((x.a+' '+x.t+' audio').trim());const y=r.find(z=>z.id!==x.id&&!BAD.has(z.id));
   if(y){y.alt=1;S.q[S.i]=y;toast('Memutar versi lain dari lagu ini');load();return true}}catch{}
  return false}
 const L={};
@@ -525,22 +460,14 @@ const playL=(n,i)=>{const s=L[n][i];if(n==='sr'&&s){rsAdd(s);go([s,...mixFor(s)]
 function go(q,i){errs=0;S.q=[...q];S.i=i;load()}
 function load(){
  const s=S.q[S.i];if(!s)return;
- if(isAudId(s.id)){playAudiusTrack(s.id)}
- else{
-  if(AP_AUD){AP_AUD.pause();AP_AUD.removeAttribute('src')}
-  ready?P.loadVideoById(s.id):pend=s.id;
- }
+ ready?P.loadVideoById(s.id):pend=s.id;
  if(srvOn&&!S.sh)[1,2].forEach(n=>{const x=S.q[S.i+n];if(x)fetch('/api/prefetch?id='+encodeURIComponent(x.id)).catch(()=>{})});
  S.hist=[s,...S.hist.filter(h=>h.id!==s.id)].slice(0,50);save();
  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:s.t,artist:s.a,artwork:[{src:s.img}]});
  upd();qr();if(view=='lyrics')lyrics();
 }
 const cur=()=>S.q[S.i];
-function toggle(){
- const s=cur();if(!s)return toast('Pilih lagu dulu.');
- if(isAudId(s.id)&&AP_AUD){S.st===1?AP_AUD.pause():AP_AUD.play().catch(()=>{});return}
- if(!ready)return;S.st===1?P.pauseVideo():P.playVideo();
-}
+function toggle(){if(!cur())return toast('Pilih lagu dulu.');if(!ready)return;S.st===1?P.pauseVideo():P.playVideo()}
 function step(d){
  if(!S.q.length)return;
  let n=S.sh&&S.q.length>1?(()=>{let r;do r=Math.random()*S.q.length|0;while(r===S.i);return r})():S.i+d;
@@ -565,27 +492,15 @@ function upd(){
  ic();
 }
 setInterval(()=>{
- const _cs=cur();if(!_cs)return;
- if(isAudId(_cs.id)&&AP_AUD){
-  S.cur=AP_AUD.currentTime||0;S.dur=isFinite(AP_AUD.duration)?AP_AUD.duration:0;
- }else{
-  if(!ready||!P.getCurrentTime)return;
-  S.cur=P.getCurrentTime()||0;S.dur=P.getDuration()||0;
- }
+ if(!ready||!P.getCurrentTime||!cur())return;
+ S.cur=P.getCurrentTime()||0;S.dur=P.getDuration()||0;
  if(!drag){const p=S.dur?S.cur/S.dur*1000:0;$('#sk').value=p;$('#sk').style.setProperty('--p',p/10+'%')}
  $('#tc').textContent=fmt(S.cur);$('#td').textContent=fmt(S.dur);
  const n=$('#nsk');if(n&&!drag){n.value=S.dur?S.cur/S.dur*1000:0;n.style.setProperty('--p',n.value/10+'%');$('#ntc').textContent=fmt(S.cur);$('#ntd').textContent=fmt(S.dur)}
  if(view=='lyrics')hl();
 },250);
 document.addEventListener('input',e=>{if(e.target.id=='sk'||e.target.id=='nsk'){drag=true;e.target.style.setProperty('--p',e.target.value/10+'%')}});
-document.addEventListener('change',e=>{
- if(e.target.id=='sk'||e.target.id=='nsk'){
-  const _cs=cur(),pos=S.dur*e.target.value/1000;
-  if(_cs&&isAudId(_cs.id)&&AP_AUD){try{AP_AUD.currentTime=pos}catch{}}
-  else if(ready){P.seekTo(pos,true)}
-  drag=false;
- }
-});
+document.addEventListener('change',e=>{if((e.target.id=='sk'||e.target.id=='nsk')&&ready){P.seekTo(S.dur*e.target.value/1000,true);drag=false}});
 document.addEventListener('keydown',e=>{if(e.code=='Space'&&!/INPUT|TEXTAREA|BUTTON/.test(e.target.tagName)){e.preventDefault();toggle()}});
 
 /* ---------- Antrean ---------- */
@@ -651,7 +566,7 @@ function home(){
  fill('h2',async()=>{const m=new Map();(await getCh()).forEach(s=>m.has(s.a)||m.set(s.a,s));return '<div class="row">'+[...m.values()].slice(0,12).map(s=>`<a class="card rd" style="text-decoration:none;color:inherit" href="#/artist?n=${encodeURIComponent(s.a)}"><div class="im"><img src="${s.img}" alt=""></div><b>${esc(s.a)}</b><span>Artis</span></a>`).join('')+'</div>'});
  fill('h3',async()=>cards('eng',await searchSongs('english pop hits official music video')));
  if(S.hist.length<3)$('#h4').innerHTML=empty('sparkles','Belum ada rekomendasi','Putar beberapa lagu dulu. Rekomendasi muncul dari riwayat dan favoritmu.');
- else fill('h4',async()=>{const a=[...S.fav,...S.hist][0].a;return cards('rec',(await searchSongsDual(a+' official')).filter(s=>!S.hist.some(h=>h.id===s.id)))+`<p class="note" style="margin-top:8px">Berdasarkan artis yang kamu putar: ${esc(a)}.</p>`});
+ else fill('h4',async()=>{const a=[...S.fav,...S.hist][0].a;return cards('rec',(await searchSongs(a+' official')).filter(s=>!S.hist.some(h=>h.id===s.id)))+`<p class="note" style="margin-top:8px">Berdasarkan artis yang kamu putar: ${esc(a)}.</p>`});
  $('#h5').innerHTML=S.hist.length?cards('rh',S.hist.slice(0,12)):empty('history','Belum ada riwayat','Lagu yang kamu putar akan muncul di sini.');
  ic();
 }
@@ -694,7 +609,7 @@ function lyMatch(q,text){
  return{n,line:best};
 }
 async function lyricSearch(q){
- const got=await Promise.allSettled([SRVQ('/api/search?type=song&q='+enc(q)).then(r=>r.items.filter(x=>x.kind=='song').map(sg)),searchSongsDual(q+' lyrics')]);
+ const got=await Promise.allSettled([SRVQ('/api/search?type=song&q='+enc(q)).then(r=>r.items.filter(x=>x.kind=='song').map(sg)),searchSongs(q+' lyrics')]);
  const a=uniq(got.flatMap(r=>r.status=='fulfilled'?r.value:[])).slice(0,10);
  if(!a.length&&got.every(r=>r.status=='rejected'))throw got[0].reason;
  const res=await Promise.all(a.map(async(s,i)=>{let m={n:0,line:''};
@@ -736,7 +651,7 @@ function explore(){
  fill('sr',async()=>{
   if(tab=='lyric')return lyricSearch(q);
   if(tab!='songs'&&srvOn)return exploreSrv(q);
-  const [songs,art]=await Promise.all([searchSongsDual(q),topArtist(q).catch(()=>null)]);
+  const [songs,art]=await Promise.all([searchSongs(q),topArtist(q).catch(()=>null)]);
   pf(songs);
   const card=art?`<a class="tcard" href="#/artist?n=${enc(art.n)}" onclick="rsAdd({k:'a',n:${JSON.stringify(art.n).replace(/"/g,'&quot;')},img:'${art.img}'})"><img src="${art.img}" alt=""><b>${esc(art.n)}</b><span>${art.subs?'Artis · '+fsub(art.subs)+' pelanggan':art.subsT&&art.subsT!='Artis'?'Artis · '+art.subsT:'Artis'}</span></a>`:'';
   if(!songs.length&&!art)return empty('search-x','Tidak ada hasil','Coba kata kunci lain.');
